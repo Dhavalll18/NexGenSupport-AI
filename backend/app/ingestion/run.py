@@ -7,16 +7,19 @@ from pathlib import Path
 import yaml
 import json
 from typing import Any, List
-from langchain.schema import Document
 from dotenv import load_dotenv
-from langchain.vectorstores.pgvector import PGVector
-from langchain.embeddings import CacheBackedEmbeddings
+
+from langchain_core.documents import Document
+from langchain_community.vectorstores.pgvector import PGVector
+from langchain_community.embeddings import CacheBackedEmbeddings
+
 from app.core.config import logger
 from app.schemas.ingestion_schema import LOADER_DICT
 from fastapi.encoders import jsonable_encoder
 from app.utils.general_helpers import find_project_root
-from utils.embedding_models import get_embedding_model
-from langchain.text_splitter import TokenTextSplitter
+from app.ingestion.utils.embedding_models import get_embedding_model
+from langchain_text_splitters import TokenTextSplitter
+
 from app.init_db import engine
 from langchain_community.document_loaders import UnstructuredFileLoader
 from unstructured.cleaners.core import clean_extra_whitespace
@@ -24,51 +27,46 @@ from unstructured.cleaners.core import clean_extra_whitespace
 
 load_dotenv()
 
-# Find the project root
 current_script_path = Path(__file__).resolve()
 project_root = find_project_root(current_script_path)
 
-# Correctly construct the path to the config file relative to the project root
 ingestion_config_path = project_root / "app" / "config" / "ingestion.yml"
 
-ingestion_config = yaml.load(open(ingestion_config_path, "r"), Loader=yaml.FullLoader)
+if os.path.exists(ingestion_config_path):
+    ingestion_config = yaml.load(open(ingestion_config_path, "r"), Loader=yaml.FullLoader)
+else:
+    ingestion_config = {}
 
-# Correctly construct the path to the data/raw directory relative to the project root
 path_input_folder = project_root.parent / ingestion_config.get(
     "PATH_RAW_PDF", "/data/raw"
 )
 
-
-collection_name = ingestion_config.get("COLLECTION_NAME", None)
+collection_name = ingestion_config.get("COLLECTION_NAME", "docs")
 
 path_extraction_folder = project_root.parent / ingestion_config.get(
     "PATH_EXTRACTION", "/data/extraction"
 )
 
+pdf_parser = ingestion_config.get("PDF_PARSER", "PyPDF")
 
-pdf_parser = ingestion_config.get("PDF_PARSER", None)
+chunk_size = ingestion_config.get("TOKENIZER_CHUNK_SIZE", 2200)
+chunk_overlap = ingestion_config.get("TOKENIZER_CHUNK_OVERLAP", 100)
 
-chunk_size = ingestion_config.get("TOKENIZER_CHUNK_SIZE", None)
-chunk_overlap = ingestion_config.get("TOKENIZER_CHUNK_OVERLAP", None)
+db_name = os.getenv("DB_NAME", "nexgensupport_db")
 
-db_name = os.getenv("DB_NAME")
-
-DATABASE_HOST = os.getenv("DB_HOST")
-DATABASE_PORT = os.getenv("DB_PORT")
-DATABASE_USER = os.getenv("DB_USER")
-DATABASE_PASSWORD = os.getenv("DB_PASS")
+DATABASE_HOST = os.getenv("DB_HOST", "localhost")
+DATABASE_PORT = os.getenv("DB_PORT", "5432")
+DATABASE_USER = os.getenv("DB_USER", "postgres")
+DATABASE_PASSWORD = os.getenv("DB_PASS", "postgres")
 
 
 class PDFExtractionPipeline:
-    """Pipeline for extracting text from PDFs and loading them into a vector store."""
-
     db: PGVector | None = None
-    embedding: CacheBackedEmbeddings
 
     def __init__(self):
         logger.info("Initializing PDFExtractionPipeline")
 
-        self.pdf_loader = LOADER_DICT[pdf_parser]
+        self.pdf_loader = LOADER_DICT.get(pdf_parser)
         self.embedding_model = get_embedding_model()
 
         self.connection_str = PGVector.connection_string_from_db_params(
@@ -84,7 +82,6 @@ class PDFExtractionPipeline:
 
     def run(self, collection_name: str):
         logger.info(f"Running extraction pipeline for collection: {collection_name}")
-
         self._load_documents(
             folder_path=path_input_folder, collection_name=collection_name
         )
@@ -94,9 +91,7 @@ class PDFExtractionPipeline:
         folder_path: str,
         collection_name: str,
     ) -> PGVector:
-        """Load documents into vectorstore."""
         text_documents = self._load_docs(folder_path)
-
         logger.info(f"Loaded {len(text_documents)} documents")
 
         text_splitter = TokenTextSplitter(
@@ -106,20 +101,11 @@ class PDFExtractionPipeline:
 
         texts = text_splitter.split_documents(text_documents)
 
-        # json_path = os.path.join(
-        #     path_extraction_folder, f"{collection_name}_split_texts.json"
-        # )
-        # with open(json_path, "w") as json_file:
-        #     # Use jsonable_encoder to ensure the data is serializable
-        #     json.dump(jsonable_encoder(texts), json_file, indent=4)
-
-        # Add metadata for separate filtering
         for text in texts:
             text.metadata["type"] = "Text"
 
         docs = [*texts]
 
-        # Initialize the PGVector instance
         vector_store = PGVector.from_documents(
             embedding=self.embedding_model,
             collection_name=collection_name,
@@ -134,21 +120,16 @@ class PDFExtractionPipeline:
         self,
         dir_path: str,
     ) -> List[Document]:
-        """
-        Using specified PDF miner to convert PDF documents to raw text chunks.
-
-        Fallback: PyPDF
-        """
         documents = []
+        if not os.path.exists(dir_path):
+            return documents
         for file_name in os.listdir(dir_path):
             file_extension = os.path.splitext(file_name)[1].lower()
 
             if file_extension == ".pdf":
-
                 file_path = f"{dir_path}/{file_name}"
                 logger.debug(f"Loading {file_name} from {file_path}")
                 try:
-                    # loader: Any = self.pdf_loader(file_path)  # type: ignore
                     loader = UnstructuredFileLoader(
                         file_path=file_path,
                         strategy="hi_res",
@@ -158,7 +139,6 @@ class PDFExtractionPipeline:
                     file_docs = loader.load()
                     documents.extend(file_docs)
 
-                    # Serialize using jsonable_encoder and save to JSON
                     json_path = os.path.join(
                         path_extraction_folder, os.path.splitext(file_name)[0] + ".json"
                     )
@@ -176,7 +156,6 @@ class PDFExtractionPipeline:
 
 
 if __name__ == "__main__":
-
     logger.info("Starting PDF extraction pipeline")
     pipeline = PDFExtractionPipeline()
     pipeline.run(collection_name)

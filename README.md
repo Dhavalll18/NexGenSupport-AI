@@ -1,132 +1,143 @@
-# Project Overview
+# NexGenSupport AI — AI-Powered Customer Support Platform
 
-The goal of developing this repository is to create a scalable project based on RAG operations of a vector database (Postgres with pgvector), and to expose a question-answering system developed with LangChain and FastAPI on a Next.js frontend.
+[![Python](https://img.shields.io/badge/Python-3.11-blue.svg)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.110.0-009688.svg)](https://fastapi.tiangolo.com/)
+[![Next.js](https://img.shields.io/badge/Next.js-15-black.svg)](https://nextjs.org/)
+[![LangChain](https://img.shields.io/badge/LangChain-RAG-green.svg)](https://www.langchain.com/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-pgvector-blue.svg)](https://github.com/pgvector/pgvector)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-The entire system will be deployed in a serverless manner, both on the backend (a Terraform submodule for setting up a cloud run with CloudSQL and Redis) and on the frontend (deployment via Vercel).
+> **NexGenSupport AI** is an enterprise-grade AI customer support platform that enables companies to ingest internal manuals (PDF, DOCX, TXT, Markdown) into a vector database (PostgreSQL + `pgvector`) and deploy a source-grounded RAG (Retrieval-Augmented Generation) support assistant using FastAPI, LangChain, OpenAI, and Next.js.
 
-Additionally, a layer will be added to limit the app's usage through a subscription plan via Stripe
+---
 
-## Setting Up the Infrastructure
+## 🌟 Key Features
 
-### Import Terraform Submodule
+- **Multi-Format Document Processing**: Automated parsing and chunking for PDF, DOCX, TXT, and Markdown documents.
+- **pgvector Vector Database**: Native PostgreSQL vector search (`pgvector`) storing 1536-dimensional embeddings.
+- **Source-Grounded RAG Pipeline**: History-aware conversation retrieval using LangChain and GPT-4 Turbo, returning exact source citations and document snippets.
+- **Real-Time Knowledge Base Management**: Web dashboard to upload, inspect ingestion status, monitor chunk counts, and manage company manuals.
+- **OAuth2 & JWT Authentication**: Secure user authentication with password hashing (bcrypt) and access token enforcement.
+- **Modern Dark UI**: Minimalist, high-contrast dark theme built with Next.js, React, and Tailwind CSS.
 
-Refer to the following guide for adding and managing submodules:
-[Adding a Submodule and Committing Changes: Git, Terraform, FastAPI](https://medium.com/@saverio3107/adding-a-submodule-and-committing-changes-git-terraform-fastapi-6fe9cf7c9ba7?sk=595dafdaa36427a2d6efee8c08940ee9)
+---
 
-**Steps to Initialize Terraform:**
+## 🏗 System Architecture
 
-Navigate to the Terraform directory and initialize the configuration:
-
-```bash
-cd terraform
-terraform init
-terraform apply
+```
+                                 ┌────────────────────────┐
+                                 │   Next.js Frontend     │
+                                 │ (React + Tailwind CSS) │
+                                 └───────────┬────────────┘
+                                             │ REST API (JWT)
+                                             ▼
+                                 ┌────────────────────────┐
+                                 │    FastAPI Backend     │
+                                 │   (Python 3.11/Async)  │
+                                 └────┬──────────────┬────┘
+                                      │              │
+                    Document Uploads  │              │ RAG Queries
+                                      ▼              ▼
+┌──────────────────────┐    ┌──────────────────┐   ┌──────────────────────┐
+│  Text Loaders &      │    │ PostgreSQL DB    │   │ LangChain RAG        │
+│  Token Splitters     ├───►│ + pgvector       │◄──┤ Retriever +          │
+└──────────────────────┘    └──────────────────┘   │ OpenAI GPT-4 Turbo   │
+                                                   └──────────────────────┘
 ```
 
-## Configuring the Application
+---
 
-### Set Environment Variables
+## 📂 Project Structure
 
-Duplicate the `.env.example` file and set the required variables:
-
-```bash
-cp .env.example .env
+```
+NexGenSupport AI/
+├── backend/                  # FastAPI Application
+│   ├── app/
+│   │   ├── api/              # API Endpoints & Router
+│   │   │   ├── deps.py       # Session & OAuth2 Dependencies
+│   │   │   ├── main.py       # APIRouter Mounts
+│   │   │   └── routes/       # Auth, Document Ingestion, RAG Chat
+│   │   ├── core/             # Configuration & Security (JWT, DB)
+│   │   ├── crud/             # Database Operations (User CRUD)
+│   │   ├── ingestion/        # Document Pipeline & Embedding Utils
+│   │   ├── models/           # SQLModel Entities (User, DocumentRecord)
+│   │   ├── schemas/          # Pydantic Request/Response Schemas
+│   │   ├── init_db.py        # Database & pgvector Extension Initialization
+│   │   └── main.py           # FastAPI Server Entrypoint
+│   ├── pyproject.toml        # Poetry Dependency Definition
+│   └── Dockerfile            # Container definition
+├── frontend/                 # Next.js Application
+│   ├── src/
+│   │   ├── app/              # App Router Page Layouts
+│   │   └── lib/              # API Client Library
+│   ├── package.json
+│   └── tailwind.config.ts
+├── .env.example              # Environment Variable Template
+├── LICENSE                   # MIT License
+└── README.md
 ```
 
-### Backend Setup
+---
 
-- **Navigate to the backend directory:**
+## 🚀 Quick Start Guide
+
+### Prerequisites
+- Python >= 3.11
+- Node.js >= 18
+- PostgreSQL database with `pgvector` extension enabled
+- OpenAI API Key
+
+### 1. Backend Setup
 
 ```bash
+# Navigate to backend folder
 cd backend
-```
 
-- **Install dependencies using Poetry:**
-
-```bash
+# Install dependencies via Poetry
 poetry install
-poetry shell
-```
 
-### Database Connection
+# Configure environment variables
+cp ../.env.example .env
 
-Connect to the database using the Cloud SQL Proxy. Instructions are available in the Terraform README.
-
-```bash
-./cloud-sql-proxy ...
-```
-
-### Initialize Database
-
-Run the initialization script to set up the database. This script adds the pgvector extension and creates a superuser:
-
-```bash
+# Initialize database and superuser
 python app/init_db.py
+
+# Start FastAPI dev server
+uvicorn app.main:app --reload --port 8000
 ```
 
-### Data Ingestion
+FastAPI Documentation available at `http://localhost:8000/api/v1/docs`
 
-Place your PDF files in `data/raw` and run the following script to populate the database:
+### 2. Frontend Setup
 
 ```bash
-python app/ingestion/run.py
+# Navigate to frontend folder
+cd frontend
+
+# Install dependencies
+npm install
+
+# Start Next.js development server
+npm run dev
 ```
 
-## Accessing the Application
+Next.js App available at `http://localhost:3000`
 
-### API Documentation
+---
 
-Access live-generated API documentation at:
+## 🔌 API Endpoint Reference
 
-```
-https://cloudrun-service-upr23soxia-uc.a.run.app/api/v1/docs
-```
+| Method | Endpoint | Description | Auth Required |
+|--------|----------|-------------|---------------|
+| `POST` | `/api/v1/login/access-token` | OAuth2 User Token Login | No |
+| `POST` | `/api/v1/documents/upload` | Upload & Embed PDF/DOCX/TXT/MD | Yes |
+| `GET`  | `/api/v1/documents` | List Uploaded Documents | Yes |
+| `DELETE` | `/api/v1/documents/{id}` | Delete Knowledge Base Document | Yes |
+| `POST` | `/api/v1/qa/chat` | RAG Support Question with Citations | Yes |
+| `GET`  | `/api/v1/qa/history` | Retrieve User Chat History | Yes |
 
-### Obtaining an Access Token
+---
 
-Generate an access token using the `/api/v1/login/access-token` endpoint with credentials specified in your `.env` file.
+## 📜 License
 
-## Connecting the Frontend
-
-### Generate an Access Token
-
-Obtain an access token using the login endpoint:
-
-```javascript
-const token = "your_generated_access_token_here"; // Replace with actual token
-```
-
-### Example Frontend Integration
-
-Utilize the access token in your Next.js application as follows:
-
-```javascript
-const headers = new Headers({
-  Authorization: "Bearer " + token,
-  "Content-Type": "application/json",
-});
-
-async function chatAnswer() {
-  const res = await fetch(
-    `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/v1/qa/chat`,
-    {
-      method: "POST",
-      headers: headers,
-      body: JSON.stringify({ message: "Your query here" }),
-    }
-  );
-  return res.json();
-}
-```
-
-## Subscription Management
-
-Integrate Stripe to manage subscriptions and limit usage based on the chosen plan. Follow Stripe's official documentation to set up the billing and subscription logic.
-
-## Contributing
-
-Contributions are welcome! For major changes, please open an issue first to discuss what you would like to change.
-
-## License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+Distributed under the MIT License. See `LICENSE` for details.

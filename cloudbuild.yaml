@@ -4,12 +4,12 @@ steps:
       [
         "build",
         "-t",
-        "gcr.io/$PROJECT_ID/fastapi-langchain-rag:latest",
+        "gcr.io/$PROJECT_ID/nexgensupport-ai:latest",
         "./backend",
       ]
 
   - name: "gcr.io/cloud-builders/docker"
-    args: ["push", "gcr.io/$PROJECT_ID/fastapi-langchain-rag:latest"]
+    args: ["push", "gcr.io/$PROJECT_ID/nexgensupport-ai:latest"]
 
   - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
     entrypoint: gcloud
@@ -17,10 +17,10 @@ steps:
       - "run"
       - "deploy"
       - "cloudrun-service"
-      - "--image=gcr.io/$PROJECT_ID/fastapi-langchain-rag:latest"
+      - "--image=gcr.io/$PROJECT_ID/nexgensupport-ai:latest"
       - "--region=us-central1"
       - "--platform=managed"
       - "--allow-unauthenticated"
 
 images:
-  - "gcr.io/$PROJECT_ID/fastapi-langchain-rag:latest"
+  - "gcr.io/$PROJECT_ID/nexgensupport-ai:latest"

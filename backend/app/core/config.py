@@ -1,14 +1,11 @@
 from pydantic_settings import BaseSettings
-from typing import List
+from typing import List, Annotated, Any, Literal
 from loguru import logger
-from typing import Annotated, Any, Literal
 import sys
 import secrets
+import os
 
-from pydantic import (
-    AnyUrl,
-    BeforeValidator,
-)
+from pydantic import AnyUrl, BeforeValidator
 
 
 def parse_cors(v: Any) -> list[str] | str:
@@ -23,23 +20,26 @@ class Settings(BaseSettings):
 
     API_VERSION: str = "v1"
     API_V1_STR: str = f"/api/{API_VERSION}"
-    PROJECT_NAME: str = "fastapi-langchain-rag"
+    PROJECT_NAME: str = "NexGenSupport AI"
 
-    SECRET_KEY_ACCESS_API: str
+    SECRET_KEY_ACCESS_API: str = "super_secret_jwt_key_nexgensupport_ai_2026"
 
-    DB_HOST: str
-    DB_PORT: str
-    DB_NAME: str
-    DB_PASS: str
-    DB_USER: str
+    DB_HOST: str = "localhost"
+    DB_PORT: str = "5432"
+    DB_NAME: str = "nexgensupport_db"
+    DB_PASS: str = "postgres"
+    DB_USER: str = "postgres"
 
-    OPENAI_API_KEY: str
-    OPENAI_ORGANIZATION: str
+    # OpenAI & Google Gemini API Keys
+    OPENAI_API_KEY: str = ""
+    OPENAI_ORGANIZATION: str = ""
+    GEMINI_API_KEY: str = ""
+    GOOGLE_API_KEY: str = ""
 
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 8
 
-    FIRST_SUPERUSER: str
-    FIRST_SUPERUSER_PASSWORD: str
+    FIRST_SUPERUSER: str = "admin@nexgensupport.ai"
+    FIRST_SUPERUSER_PASSWORD: str = "AdminSecurePassword123!"
 
     @property
     def ASYNC_DATABASE_URI(self) -> str:
@@ -50,7 +50,8 @@ class Settings(BaseSettings):
         return f"postgresql+psycopg2://{self.DB_USER}:{self.DB_PASS}@{self.DB_HOST}:{self.DB_PORT}/{self.DB_NAME}"
 
     class Config:
-        env_file = "../.env"
+        env_file = ".env"
+        extra = "ignore"
 
 
 class LogConfig:
@@ -60,7 +61,6 @@ class LogConfig:
     @staticmethod
     def configure_logging():
         logger.remove()
-
         logger.add(
             sys.stderr, format=LogConfig.LOGGING_FORMAT, level=LogConfig.LOGGING_LEVEL
         )
