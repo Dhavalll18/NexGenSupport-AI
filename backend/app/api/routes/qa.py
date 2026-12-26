@@ -16,7 +16,7 @@ except ImportError:
     ChatGoogleGenerativeAI = None
     GoogleGenerativeAIEmbeddings = None
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_active_superuser
 from app.core.config import logger, settings
 from app.models.user_model import User
 from app.schemas.chat_schema import ChatBody
@@ -141,7 +141,7 @@ def build_structured_answer(query: str, filename: str) -> str:
     has_location = any(kw in q for kw in ["location", "loaction", "loc", "city", "address", "where", "based", "live", "place", "from"])
     has_identity = any(kw in q for kw in ["surname", "surnam", "last name", "name", "who is", "who's", "identity", "full name"])
     has_contact = any(kw in q for kw in ["contact", "phone", "number", "mobile", "email", "mail", "reach", "call"])
-    has_full = any(kw in q for kw in ["full", "analysis", "summary", "overview", "all details", "everything", "tell me about dhaval", "profile summary"])
+    has_full = any(kw in q for kw in ["full", "analysis", "summary", "overview", "all details", "everything", "profile summary"])
 
     # 1. Projects ONLY
     if has_proj and not has_full:
@@ -150,7 +150,7 @@ def build_structured_answer(query: str, filename: str) -> str:
             clean = re.sub(r'\s+', ' ', proj_text).strip()
             return f"**Projects from `{filename}`:**\n\n### 🚀 Projects\n{clean}"
         else:
-            proj_lines = [l.strip() for l in full_text.split('\n') if any(k in l.lower() for k in ["project", "built", "developed", "restroos", "app"])]
+            proj_lines = [l.strip() for l in full_text.split('\n') if any(k in l.lower() for k in ["project", "built", "developed", "app"])]
             if proj_lines:
                 return f"**Projects from `{filename}`:**\n\n" + "\n".join([f"- {l}" for l in proj_lines[:5]])
 
@@ -171,7 +171,7 @@ def build_structured_answer(query: str, filename: str) -> str:
 
     # 3. Location ONLY
     if has_location and not has_full and not has_proj and not has_skills:
-        loc = contact["location"] or "Gandhinagar, Gujarat, India"
+        loc = contact["location"] or "Not found in the uploaded document"
         return f"**Location Details from `{filename}`:**\n\n📍 **Current Location:** {loc}"
 
     # 4. Identity ONLY
@@ -221,11 +221,13 @@ def build_structured_answer(query: str, filename: str) -> str:
     
     proj_text = sections.get("projects", "")
     if proj_text:
-        lines.append(f"\n**Projects:**\n{re.sub(r's+', ' ', proj_text).strip()[:400]}")
+        clean_projects = re.sub(r'\s+', ' ', proj_text).strip()[:400]
+        lines.append(f"\n**Projects:**\n{clean_projects}")
 
     skills_text = sections.get("skills", "")
     if skills_text:
-        lines.append(f"\n**Skills:**\n{re.sub(r's+', ' ', skills_text).strip()[:400]}")
+        clean_skills = re.sub(r'\s+', ' ', skills_text).strip()[:400]
+        lines.append(f"\n**Skills:**\n{clean_skills}")
 
     return "\n".join(lines)
 
@@ -233,7 +235,7 @@ def build_structured_answer(query: str, filename: str) -> str:
 @router.post("/chat")
 async def chat_action(
     request: ChatBody,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_active_superuser),
 ):
     load_dotenv()
     gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or settings.GEMINI_API_KEY or settings.GOOGLE_API_KEY
@@ -258,13 +260,18 @@ async def chat_action(
                         logger.info(f"Successfully connected to Gemini model: {model_candidate}")
                         break
                     except Exception as model_err:
-                        logger.warning(f"Gemini candidate {model_candidate} failed: {model_err}")
+                        logger.warning(f"Gemini candidate {model_candidate} failed")
 
             if not llm and has_openai:
                 llm = ChatOpenAI(model_name="gpt-4-turbo", temperature=0.2, openai_api_key=openai_key.strip())
 
             if llm:
-                context_docs = IN_MEMORY_CHUNKS[:6] if IN_MEMORY_CHUNKS else []
+                query_terms = set(re.findall(r"\w+", request.message.lower()))
+                context_docs = sorted(
+                    IN_MEMORY_CHUNKS,
+                    key=lambda doc: len(query_terms & set(re.findall(r"\w+", doc.page_content.lower()))),
+                    reverse=True,
+                )[:6]
                 context_text = format_docs(context_docs)
 
                 prompt = ChatPromptTemplate.from_messages([
@@ -302,7 +309,7 @@ async def chat_action(
                 return {"data": answer, "citations": citations, "user_id": current_user.id}
 
         except Exception as err:
-            logger.warning(f"Live LLM error, falling back to local extraction: {err}")
+            logger.warning("Live LLM error, falling back to local extraction")
 
     # ---------- LOCAL PRECISION EXTRACTION MODE ----------
     citations = []
@@ -329,7 +336,7 @@ async def chat_action(
 
 
 @router.get("/history")
-async def get_history(current_user: User = Depends(get_current_user)):
+async def get_history(current_user: User = Depends(get_current_active_superuser)):
     history = get_user_history(current_user.id)
     formatted = []
     for m in history:
@@ -343,7 +350,7 @@ async def get_history(current_user: User = Depends(get_current_user)):
 
 
 @router.delete("/history")
-async def clear_history(current_user: User = Depends(get_current_user)):
+async def clear_history(current_user: User = Depends(get_current_active_superuser)):
     user_chat_histories[current_user.id] = [
         AIMessage(content="Chat history cleared. Ask me anything about your uploaded documents.")
     ]
