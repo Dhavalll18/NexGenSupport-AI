@@ -5,7 +5,7 @@ import sys
 import secrets
 import os
 
-from pydantic import AnyUrl, BeforeValidator
+from pydantic import AnyUrl, BeforeValidator, Field
 
 
 def parse_cors(v: Any) -> list[str] | str:
@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     API_V1_STR: str = f"/api/{API_VERSION}"
     PROJECT_NAME: str = "NexGenSupport AI"
 
-    SECRET_KEY_ACCESS_API: str = "super_secret_jwt_key_nexgensupport_ai_2026"
+    SECRET_KEY_ACCESS_API: str = Field(min_length=32)
 
     DB_HOST: str = "localhost"
     DB_PORT: str = "5432"
@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 8
 
     FIRST_SUPERUSER: str = "admin@nexgensupport.ai"
-    FIRST_SUPERUSER_PASSWORD: str = "AdminSecurePassword123!"
+    FIRST_SUPERUSER_PASSWORD: str = Field(min_length=12)
 
     @property
     def ASYNC_DATABASE_URI(self) -> str:
