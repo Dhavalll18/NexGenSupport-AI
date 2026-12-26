@@ -6,6 +6,16 @@ Document-grounded customer support workspace built with Next.js, Tailwind CSS, F
 
 Choose **Try public demo**. The public workspace uses five fictional policies and real deterministic keyword retrieval. It does not access the administrator database, permit uploads, store chat history or call Gemini. The authenticated workspace has full Gemini and hybrid RAG capabilities.
 
+## Live screenshots
+
+Public fictional policy demo with real extracted evidence and an expanded source citation.
+
+![NexGenSupport public demo](docs/screenshots/demo.jpg)
+
+Dark mode
+
+![NexGenSupport dark theme](docs/screenshots/dark.jpg)
+
 ## What works
 
 - Administrator sign-in with a signed, expiring bearer token. No built-in password or anonymous admin.
