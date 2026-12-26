@@ -12,7 +12,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from app.knowledge import GeminiProvider, KnowledgeStore, extract_text, split_text
+from app.knowledge import GeminiProvider, KnowledgeStore, extract_text, split_text, valid_citations
 
 MAX_UPLOAD = 10 * 1024 * 1024
 bearer = HTTPBearer(auto_error=False)
@@ -130,7 +130,7 @@ def create_app(store=None, provider=None, password=None, secret=None):
             if provider.available:
                 try:
                     generated = provider.answer(question,sources)
-                    if generated:
+                    if generated and valid_citations(generated, len(sources)):
                         answer,mode = generated,"gemini"
                 except Exception:
                     pass

@@ -4,9 +4,25 @@ import unittest
 from pathlib import Path
 from fastapi.testclient import TestClient
 from app.main import create_app
-from app.knowledge import KnowledgeStore
+from app.knowledge import KnowledgeStore, fuse_results, valid_citations
 
 class WorkspaceTest(unittest.TestCase):
+    def test_hybrid_fusion(self):
+        a = {"id":"a","position":0,"name":"a.txt","score":.8,"text":"A"}
+        b = {"id":"b","position":0,"name":"b.txt","score":.7,"text":"B"}
+        c = {"id":"c","position":1,"name":"c.txt","score":.6,"text":"C"}
+        ranked, mode = fuse_results([a,b], [c,b])
+        self.assertEqual(mode, "hybrid")
+        self.assertEqual(ranked[0]["id"], "b")
+        self.assertEqual(len(ranked),3)
+        self.assertEqual(fuse_results([a],[])[1],"semantic")
+
+    def test_citation_guard(self):
+        self.assertTrue(valid_citations("Policy [1].",1))
+        self.assertFalse(valid_citations("Invented answer",1))
+        self.assertFalse(valid_citations("Policy [2].",1))
+        self.assertFalse(valid_citations("Policy [0].",1))
+
     def test_workflow(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = str(Path(tmp)/"test.db")

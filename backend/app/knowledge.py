@@ -59,6 +59,28 @@ def split_text(text):
     return [chunk.strip() for chunk in chunks if chunk.strip()]
 
 
+
+def fuse_results(semantic, lexical, limit=5):
+    """Reciprocal rank fusion works across incomparable similarity scales."""
+    if not semantic:
+        return lexical[:limit], "keyword"
+    if not lexical:
+        return semantic[:limit], "semantic"
+    scores, rows = {}, {}
+    for ranked in (semantic, lexical):
+        for rank, row in enumerate(ranked, 1):
+            key = (row["id"], row["position"])
+            rows[key] = row
+            scores[key] = scores.get(key, 0.0) + 1 / (60 + rank)
+    keys = sorted(scores, key=lambda key: (-scores[key], key))
+    return [{**rows[key], "score":round(scores[key], 6)} for key in keys[:limit]], "hybrid"
+
+
+def valid_citations(answer, source_count):
+    """Require at least one in-range numbered citation before accepting model text."""
+    refs = [int(n) for n in re.findall(r"\[(\d+)\]", answer)]
+    return bool(refs) and all(1 <= n <= source_count for n in refs)
+
 class GeminiProvider:
     def __init__(self):
         self.key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
@@ -124,6 +146,8 @@ class KnowledgeStore:
             self.execute(conn, "CREATE TABLE IF NOT EXISTS kb_documents (id TEXT PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL, chunk_count INTEGER NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
             vector_type = "vector" if self.postgres else "TEXT"
             self.execute(conn, f"CREATE TABLE IF NOT EXISTS kb_chunks (doc_id TEXT NOT NULL REFERENCES kb_documents(id) ON DELETE CASCADE, position INTEGER NOT NULL, text TEXT NOT NULL, embedding {vector_type}, embedding_model TEXT, PRIMARY KEY(doc_id, position))")
+            if self.postgres:
+                conn.execute("CREATE INDEX IF NOT EXISTS kb_chunks_text_search ON kb_chunks USING GIN (to_tsvector('simple', text))")
             self.execute(conn, "CREATE TABLE IF NOT EXISTS kb_chat_history (id TEXT PRIMARY KEY, question TEXT NOT NULL, answer TEXT NOT NULL, mode TEXT NOT NULL, retrieval TEXT NOT NULL, citations TEXT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
 
     def add(self, name, size, chunks, vectors=None, embedding_model=None):
@@ -137,29 +161,38 @@ class KnowledgeStore:
 
     def documents(self):
         with self.connection() as conn:
-            rows = self.execute(conn, "SELECT id,name,size,chunk_count,created_at FROM kb_documents ORDER BY created_at DESC").fetchall()
-        return [dict(zip(("id","name","size","chunk_count","created_at"),row)) for row in rows]
+            rows = self.execute(conn, "SELECT d.id,d.name,d.size,d.chunk_count,d.created_at,(SELECT COUNT(*) FROM kb_chunks c WHERE c.doc_id=d.id AND c.embedding IS NOT NULL) FROM kb_documents d ORDER BY d.created_at DESC").fetchall()
+        return [dict(zip(("id","name","size","chunk_count","created_at","embedded_chunks"),row)) for row in rows]
 
     def delete(self, doc_id):
         with self.connection() as conn:
             return bool(self.execute(conn, "DELETE FROM kb_documents WHERE id=?", (doc_id,)).rowcount)
 
     def retrieve(self, question, vector=None, embedding_model=None, limit=5):
+        """Fuse cosine and lexical retrieval by rank; prioritize overlapping evidence."""
+        candidate_limit = min(40, max(15, limit * 3))
+        query = terms(question)
+        semantic, lexical = [], []
         with self.connection() as conn:
             if self.postgres and vector:
                 q = "[" + ",".join(str(float(x)) for x in vector) + "]"
-                rows = self.execute(conn, "SELECT d.name,c.position,c.text,1-(c.embedding <=> ?::vector) AS score FROM kb_chunks c JOIN kb_documents d ON d.id=c.doc_id WHERE c.embedding IS NOT NULL AND c.embedding_model=? AND vector_dims(c.embedding)=? ORDER BY score DESC LIMIT ?",(q,embedding_model,len(vector),limit)).fetchall()
-                found = [{"name":r[0],"position":r[1],"text":r[2],"score":round(float(r[3]),4)} for r in rows if r[3] is not None and r[3] >= .35]
-                if found:
-                    return found, "semantic"
-            rows = self.execute(conn, "SELECT d.name,c.position,c.text FROM kb_chunks c JOIN kb_documents d ON d.id=c.doc_id").fetchall()
-        query = terms(question)
-        ranked = []
-        for name, position, text in rows:
-            overlap = len(query & terms(text))
-            if overlap:
-                ranked.append({"name":name,"position":position,"text":text,"score":round(overlap/max(1,len(query)),4)})
-        return sorted(ranked,key=lambda row:row["score"],reverse=True)[:limit], "keyword"
+                rows = self.execute(conn, "SELECT d.id,d.name,c.position,c.text,1-(c.embedding <=> ?::vector) AS score FROM kb_chunks c JOIN kb_documents d ON d.id=c.doc_id WHERE c.embedding IS NOT NULL AND c.embedding_model=? AND vector_dims(c.embedding)=? ORDER BY score DESC LIMIT ?", (q,embedding_model,len(vector),candidate_limit)).fetchall()
+                semantic = [{"id":r[0],"name":r[1],"position":r[2],"text":r[3],"score":round(float(r[4]),4)} for r in rows if r[4] is not None and r[4] >= .35]
+            if self.postgres:
+                # Parameterized PostgreSQL full-text query with OR semantics.
+                tokens = sorted(set(re.findall(r"[^\W_]+", " ".join(query))))[:32]
+                if tokens:
+                    ts_query = " | ".join(tokens)
+                    rows = self.execute(conn, "SELECT d.id,d.name,c.position,c.text,ts_rank(to_tsvector('simple',c.text),to_tsquery('simple',?)) AS score FROM kb_chunks c JOIN kb_documents d ON d.id=c.doc_id WHERE to_tsvector('simple',c.text) @@ to_tsquery('simple',?) ORDER BY score DESC,c.doc_id,c.position LIMIT ?", (ts_query,ts_query,candidate_limit)).fetchall()
+                    lexical = [{"id":r[0],"name":r[1],"position":r[2],"text":r[3],"score":round(float(r[4]),4)} for r in rows]
+            else:
+                rows = self.execute(conn, "SELECT d.id,d.name,c.position,c.text FROM kb_chunks c JOIN kb_documents d ON d.id=c.doc_id").fetchall()
+                for doc_id,name,position,text in rows:
+                    overlap = len(query & terms(text))
+                    if overlap:
+                        lexical.append({"id":doc_id,"name":name,"position":position,"text":text,"score":round(overlap/max(1,len(query)),4)})
+                lexical = sorted(lexical,key=lambda row:row["score"],reverse=True)[:candidate_limit]
+        return fuse_results(semantic, lexical, limit)
 
     def save_history(self, question, answer, mode, retrieval, citations):
         with self.connection() as conn:
