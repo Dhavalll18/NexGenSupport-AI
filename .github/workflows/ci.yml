@@ -31,6 +31,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt httpx
       - run: python -m unittest discover -s tests -v
+      - run: python -m evaluation.retrieval_eval
   frontend:
     runs-on: ubuntu-latest
     defaults:
@@ -43,3 +44,11 @@ jobs:
           node-version: "22"
       - run: npm install
       - run: npm run build
+      - run: npm install --no-save --package-lock=false @playwright/test
+      - run: npx playwright install --with-deps chromium
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r ../backend/requirements.txt
+      - run: npx playwright test --workers=1
+

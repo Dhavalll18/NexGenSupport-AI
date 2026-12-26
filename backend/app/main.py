@@ -6,6 +6,10 @@ import json
 import os
 import time
 from contextlib import asynccontextmanager
+from threading import Lock
+from fastapi.responses import StreamingResponse
+from app.demo import demo_answer
+from app.limits import SlidingLimit, add_security
 
 from fastapi import FastAPI, Depends, File, Form, HTTPException, UploadFile
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -37,6 +41,9 @@ def create_app(store=None, provider=None, password=None, secret=None):
 
     app = FastAPI(title="NexGenSupport AI", version="2.0.0", lifespan=lifespan, docs_url="/api/v1/docs", openapi_url="/api/v1/openapi.json")
     attempts = {}
+    attempt_lock = Lock()
+    upload_limit, chat_limit, demo_limit = SlidingLimit(12), SlidingLimit(24), SlidingLimit(120)
+    add_security(app, MAX_UPLOAD + 512 * 1024)
 
     def sign(body):
         return b64(hmac.new(secret.encode(),body.encode(),hashlib.sha256).digest())
@@ -62,19 +69,21 @@ def create_app(store=None, provider=None, password=None, secret=None):
     def login(username: str = Form(...), password_input: str = Form(..., alias="password")):
         # Shared single-admin workspace; rate limit failed attempts (per process).
         now = time.monotonic()
-        attempts["fails"] = [t for t in attempts.get("fails",[]) if now-t<60]
-        if len(attempts["fails"]) >= 8:
-            raise HTTPException(429,"Too many attempts; try again shortly")
-        if not hmac.compare_digest(username.encode(),(os.getenv("ADMIN_EMAIL") or os.getenv("FIRST_SUPERUSER") or "admin").encode()) or not hmac.compare_digest(password_input.encode(),password.encode()):
-            attempts["fails"].append(now)
-            raise HTTPException(401,"Invalid credentials")
-        attempts["fails"] = []
+        with attempt_lock:
+            attempts["fails"] = [t for t in attempts.get("fails",[]) if now-t<60]
+            if len(attempts["fails"]) >= 8:
+                raise HTTPException(429,"Too many attempts; try again shortly", headers={"Retry-After":"60"})
+            if not hmac.compare_digest(username.encode(),(os.getenv("ADMIN_EMAIL") or os.getenv("FIRST_SUPERUSER") or "admin").encode()) or not hmac.compare_digest(password_input.encode(),password.encode()):
+                attempts["fails"].append(now)
+                raise HTTPException(401,"Invalid credentials")
+            attempts["fails"] = []
         header = b64(b'{"alg":"HS256","typ":"JWT"}')
         payload = b64(json.dumps({"sub":"workspace-admin","exp":int(time.time())+3600},separators=(",",":")).encode())
         return {"access_token":header+"."+payload+"."+sign(header+"."+payload),"token_type":"bearer"}
 
     @app.post("/api/v1/documents/upload")
     async def upload(file: UploadFile = File(...), user=Depends(current_user)):
+        upload_limit.check()
         name = os.path.basename(file.filename or "file").replace("\\","/").split("/")[-1][:180]
         data = await file.read(MAX_UPLOAD+1)
         if not data or len(data)>MAX_UPLOAD:
@@ -110,9 +119,16 @@ def create_app(store=None, provider=None, password=None, secret=None):
     class Question(BaseModel):
         message: str = Field(min_length=2,max_length=2000)
 
-    @app.post("/api/v1/qa/chat")
-    def chat(body: Question,user=Depends(current_user)):
-        question = body.message.strip()
+    @app.post("/api/v1/demo/chat")
+    def public_demo(body: Question):
+        demo_limit.check()
+        return demo_answer(body.message.strip())
+
+    @app.get("/api/v1/demo")
+    def public_demo_info():
+        return {"mode":"isolated-extractive","documents":5,"privacy":"Fictional policies, no admin data, model calls or saved history."}
+
+    def pick_sources(question):
         if len(question)<2:
             raise HTTPException(422,"Enter a question")
         vector = None
@@ -121,22 +137,67 @@ def create_app(store=None, provider=None, password=None, secret=None):
                 vector = provider.embed([question],query=True)[0]
             except Exception:
                 pass
-        sources,retrieval = store.retrieve(question,vector,provider.embedding_model if vector else None)
+        return store.retrieve(question,vector,provider.embedding_model if vector else None)
+
+    def prepare_fallback(sources):
         mode = "no_match"
         answer = "I couldn't find relevant information in the uploaded knowledge base."
         if sources:
             mode = "extractive"
             answer = "\n\n".join(f"[{i+1}] {row['text'][:700]}" for i,row in enumerate(sources[:3]))
-            if provider.available:
-                try:
-                    generated = provider.answer(question,sources)
-                    if generated and valid_citations(generated, len(sources)):
-                        answer,mode = generated,"gemini"
-                except Exception:
-                    pass
+        return answer, mode
+
+    def finish(question, sources, retrieval, answer, mode):
         citations = [{"source":row["name"],"chunk":row["position"]+1,"snippet":row["text"][:400],"score":row["score"]} for row in sources]
         store.save_history(question,answer,mode,retrieval,citations)
         return {"data":answer,"citations":citations,"mode":mode,"retrieval":retrieval}
+
+    @app.post("/api/v1/qa/chat")
+    def chat(body: Question,user=Depends(current_user)):
+        chat_limit.check()
+        question = body.message.strip()
+        sources,retrieval = pick_sources(question)
+        answer,mode = prepare_fallback(sources)
+        if sources and provider.available:
+            try:
+                generated = provider.answer(question,sources)
+                if generated and valid_citations(generated, len(sources)):
+                    answer,mode = generated,"gemini"
+            except Exception:
+                pass
+        return finish(question,sources,retrieval,answer,mode)
+
+    @app.post("/api/v1/qa/stream")
+    def chat_stream(body: Question,user=Depends(current_user)):
+        chat_limit.check()
+        question = body.message.strip()
+        if len(question)<2:
+            raise HTTPException(422,"Enter a question")
+        def event(kind, **payload):
+            return json.dumps({"type":kind,**payload}, ensure_ascii=False)+"\n"
+        def chunks():
+            yield event("status", message="Retrieving relevant evidence…")
+            try:
+                sources,retrieval = pick_sources(question)
+                answer,mode = prepare_fallback(sources)
+                if sources and provider.available:
+                    generated = ""
+                    try:
+                        for part in provider.stream_answer(question,sources):
+                            if len(generated)+len(part)>12000:
+                                raise ValueError("Output limit")
+                            generated += part
+                            yield event("delta", text=part)
+                        if generated and valid_citations(generated, len(sources)):
+                            answer,mode = generated,"gemini"
+                    except Exception:
+                        pass
+                # The final event replaces the provisional stream if citation validation fails.
+                yield event("final", result=finish(question,sources,retrieval,answer,mode))
+            except Exception:
+                yield event("error", message="Could not finish the response. Please retry.")
+        return StreamingResponse(chunks(), media_type="application/x-ndjson",
+                                 headers={"X-Accel-Buffering":"no", "Cache-Control":"no-store"})
 
     @app.get("/api/v1/qa/history")
     def history(user=Depends(current_user)):

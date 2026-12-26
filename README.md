@@ -2,13 +2,18 @@
 
 Document-grounded customer support workspace built with Next.js, Tailwind CSS, FastAPI, LangChain, Gemini and PostgreSQL/pgvector.
 
+[Try public demo](https://nexgensupport-ai.vercel.app/) · [Interview walkthrough](INTERVIEW_GUIDE.md)
+
+Choose **Try public demo**. The public workspace uses five fictional policies and real deterministic keyword retrieval. It does not access the administrator database, permit uploads, store chat history or call Gemini. The authenticated workspace has full Gemini and hybrid RAG capabilities.
+
 ## What works
 
 - Administrator sign-in with a signed, expiring bearer token. No built-in password or anonymous admin.
 - Upload PDF, DOCX, TXT and Markdown; limit 10 MB and up to 150 PDF pages. Text is split into overlapping chunks and stored persistently.
-- PostgreSQL/pgvector mode generates Gemini embeddings and performs cosine-similarity retrieval in the database. The selected chunks are sent to Gemini for a grounded response and numbered source references.
+- PostgreSQL/pgvector mode generates Gemini embeddings and combines cosine similarity with indexed PostgreSQL full-text search using reciprocal rank fusion. Gemini receives the retrieved chunks, streams its response, and final text is accepted only when numbered citation references are in range; otherwise extracted evidence replaces the draft.
 - Without PostgreSQL or unavailable embeddings, keyword retrieval works locally. Without Gemini, the API returns retrieved excerpts (not simulated AI).
-- Responsive Next.js dashboard with document list/delete, questions, sources, chat history, loading states and visible errors.
+- Responsive frosted-glass dashboard with persisted light/dark preference, document search, history, source previews and visible fallback status.
+- Separate isolated public demo, process-local upload/chat/login limits, declared request-size guard and no-store API responses.
 - SQLite is a local development option. It does not perform semantic vector search.
 
 ## Architecture
@@ -21,11 +26,14 @@ flowchart LR
   C --> D[PostgreSQL + pgvector]
   C --> L[SQLite keyword mode]
   Q[Question] --> A
-  A --> R[Semantic or keyword retrieval]
+  A --> R[Hybrid / semantic / keyword retrieval]
   D --> R
   L --> R
   R --> G[Gemini or extracted evidence]
-  G --> U
+  G --> V[Citation validation and final answer]
+  V --> U
+  U --> E[Public demo endpoint]
+  E --> F[Fictional policies only]
 ```
 
 ## Start locally
@@ -82,6 +90,9 @@ The Vercel project uses Next.js with root `frontend` and a server-side `BACKEND_
 | GET | /api/v1/documents |
 | DELETE | /api/v1/documents/{id} |
 | POST | /api/v1/qa/chat |
+| POST | /api/v1/qa/stream |
+| GET | /api/v1/demo |
+| POST | /api/v1/demo/chat |
 | GET / DELETE | /api/v1/qa/history |
 | GET | /health |
 
@@ -94,6 +105,23 @@ python -m unittest discover -s tests -v
 
 The local integration test covers authentication, upload, retrieval, source citations, persistent history and deletion. The optional PostgreSQL test uses deterministic simulated embeddings and a response stub to exercise the real database query: run it against a disposable pgvector database using `TEST_DATABASE_URL`. Live Gemini requires your credentials and is not tested by the automated test.
 
+## Retrieval evaluation
+
+Run `python -m evaluation.retrieval_eval` from `backend` to reproduce a ten-question synthetic benchmark (eight answerable and two unrelated queries). It reports recall@3, MRR@3, and no-match accuracy for the real **SQLite keyword retrieval** implementation. This is a small, hand-written fixture, not a measurement of Gemini correctness, production traffic or general RAG accuracy. CI separately runs PostgreSQL semantic/hybrid tests with deterministic test embeddings.
+
+## Mobile testing
+
+The Playwright suite exercises 375 px, 390 px and 1366 px layouts, persisted theme, public demo isolation and a real demo API answer. The test backend uses an isolated SQLite database and no Gemini key.
+
+```bash
+cd frontend
+npm install
+npm install --no-save --package-lock=false @playwright/test
+npx playwright install chromium
+npm run build
+npx playwright test
+```
+
 ## Scope
 
-Single-administrator learning/portfolio project, not multi-tenant or production-hardened. Before public deployment add TLS, rate limiting at the gateway, role-based access, retention controls and backups. Scanned image-only PDFs require OCR before upload. Cloud deployment configuration is documented above; real Gemini behavior depends on API availability and quota.
+Single-administrator learning/portfolio project, not multi-tenant or production-hardened. The cloud hosts provide HTTPS. Process-local rate limiting is not a distributed gateway. Citation-number validation does not prove factual correctness; review the sources. A production service needs distributed rate limits, monitoring, role-based access, retention controls and backups. Scanned image-only PDFs require OCR before upload. Cloud deployment configuration is documented above; real Gemini behavior depends on API availability and quota.

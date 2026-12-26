@@ -1,12 +1,48 @@
 import tempfile
 import os
 import unittest
+import json
 from pathlib import Path
 from fastapi.testclient import TestClient
 from app.main import create_app
 from app.knowledge import KnowledgeStore, fuse_results, valid_citations
 
 class WorkspaceTest(unittest.TestCase):
+    def test_demo_isolation_and_stream(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store=KnowledgeStore(sqlite_path=str(Path(tmp)/"test.db"))
+            app=create_app(store=store,provider=FakeGemini(),password="test-password-123",secret="s"*48)
+            with TestClient(app) as c:
+                demo=c.post("/api/v1/demo/chat",json={"message":"What is the warranty?"})
+                self.assertIn("12 months",demo.json()["data"])
+                self.assertEqual(demo.json()["retrieval"],"demo-keyword")
+                self.assertEqual(c.get("/api/v1/documents").status_code,401)
+                self.assertEqual(c.post("/api/v1/qa/stream",json={"message":"refunds"}).status_code,401)
+                login=c.post("/api/v1/login/access-token",data={"username":"admin","password":"test-password-123"})
+                h={"Authorization":"Bearer "+login.json()["access_token"]}
+                self.assertEqual(c.get("/api/v1/qa/history",headers=h).json()["history"],[])
+                self.assertEqual(c.get("/api/v1/documents",headers=h).json()["data"],[])
+                self.assertEqual(c.post("/api/v1/documents/upload",headers=h,files={"file":("private.txt",b"Refunds are available within 14 days. Private code: purple-owl.")}).status_code,200)
+                demo=c.post("/api/v1/demo/chat",json={"message":"purple owl"})
+                self.assertEqual(demo.json()["mode"],"no_match")
+                r=c.post("/api/v1/qa/stream",headers=h,json={"message":"refunds available"})
+                self.assertEqual(r.status_code,200,r.text)
+                events=[json.loads(line) for line in r.text.splitlines()]
+                self.assertTrue(any(e["type"]=="delta" for e in events))
+                self.assertEqual(events[-1]["type"],"final")
+                self.assertEqual(events[-1]["result"]["mode"],"gemini")
+                self.assertIn("14 days",events[-1]["result"]["data"])
+                self.assertEqual(len(c.get("/api/v1/qa/history",headers=h).json()["history"]),1)
+                self.assertEqual(r.headers["cache-control"],"no-store")
+
+    def test_rate_limit(self):
+        from app.limits import SlidingLimit
+        from fastapi import HTTPException
+        cap=SlidingLimit(2)
+        cap.check(); cap.check()
+        with self.assertRaises(HTTPException) as ctx: cap.check()
+        self.assertEqual(ctx.exception.status_code,429)
+
     def test_hybrid_fusion(self):
         a = {"id":"a","position":0,"name":"a.txt","score":.8,"text":"A"}
         b = {"id":"b","position":0,"name":"b.txt","score":.7,"text":"B"}
@@ -57,6 +93,9 @@ class FakeGemini:
         return [[1.0,0.0,0.0] for _ in chunks]
     def answer(self,question,sources):
         return "Refunds are available within 14 days. [1]"
+    def stream_answer(self,question,sources):
+        yield "Refunds are available "
+        yield "within 14 days. [1]"
 
 @unittest.skipUnless(os.getenv("TEST_DATABASE_URL"),"Requires a disposable pgvector database")
 class PgVectorTest(unittest.TestCase):
@@ -75,6 +114,9 @@ class PgVectorTest(unittest.TestCase):
                 self.assertEqual(reply["mode"],"gemini")
                 self.assertEqual(reply["retrieval"],"semantic")
                 self.assertTrue(reply["citations"])
+                hybrid=c.post("/api/v1/qa/chat",headers=h,json={"message":"refunds available"}).json()
+                self.assertEqual(hybrid["retrieval"],"hybrid")
+                self.assertEqual(hybrid["mode"],"gemini")
             finally:
                 c.delete("/api/v1/documents/"+doc["id"],headers=h)
                 c.delete("/api/v1/qa/history",headers=h)
