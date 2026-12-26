@@ -11,58 +11,42 @@ from app.core import security
 from app.core.config import settings, logger
 from app.models.user_model import TokenPayload, User
 
-# Try connecting to PostgreSQL, fallback to SQLite in-memory for seamless local testing
-try:
-    engine = create_engine(str(settings.SYNC_DATABASE_URI), pool_pre_ping=True)
-except Exception as e:
-    logger.warning(f"PostgreSQL connection failed, using SQLite in-memory database: {e}")
-    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
-    SQLModel.metadata.create_all(engine)
+engine = create_engine(str(settings.SYNC_DATABASE_URI), pool_pre_ping=True)
 
 reusable_oauth2 = OAuth2PasswordBearer(
     tokenUrl=f"{settings.API_V1_STR}/login/access-token",
-    auto_error=False
+    auto_error=True,
 )
 
 
-def get_db() -> Generator[Optional[Session], None, None]:
-    try:
-        with Session(engine) as session:
-            yield session
-    except Exception as err:
-        logger.warning(f"Database session error: {err}")
-        yield None
+def get_db() -> Generator[Session, None, None]:
+    with Session(engine) as session:
+        yield session
 
 
-SessionDep = Annotated[Optional[Session], Depends(get_db)]
-TokenDep = Annotated[Optional[str], Depends(reusable_oauth2)]
-
-# Fallback demo user for seamless local portfolio testing
-DEMO_USER = User(
-    id=1,
-    email="admin@nexgensupport.ai",
-    hashed_password="",
-    is_active=True,
-    is_superuser=True
-)
+SessionDep = Annotated[Session, Depends(get_db)]
+TokenDep = Annotated[str, Depends(reusable_oauth2)]
 
 
-def get_current_user(session: SessionDep = None, token: TokenDep = None) -> User:
-    if not token or not session:
-        return DEMO_USER
-
+def get_current_user(session: SessionDep, token: TokenDep) -> User:
+    unauthorized = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid or expired authentication token",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
     try:
         payload = jwt.decode(
             token, settings.SECRET_KEY_ACCESS_API, algorithms=[security.ALGORITHM]
         )
         token_data = TokenPayload(**payload)
-        user = session.get(User, int(token_data.sub)) if token_data.sub and str(token_data.sub).isdigit() else None
-        if user and user.is_active:
-            return user
-        return DEMO_USER
-    except Exception as e:
-        logger.warning(f"JWT validation fallback to demo user: {e}")
-        return DEMO_USER
+        user_id = int(token_data.sub)
+    except (JWTError, ValidationError, ValueError, TypeError):
+        raise unauthorized
+
+    user = session.get(User, user_id)
+    if not user or not user.is_active:
+        raise unauthorized
+    return user
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
@@ -70,7 +54,5 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 
 def get_current_active_superuser(current_user: CurrentUser) -> User:
     if not current_user.is_superuser:
-        raise HTTPException(
-            status_code=400, detail="The user doesn't have enough privileges"
-        )
+        raise HTTPException(status_code=403, detail="Insufficient privileges")
     return current_user
