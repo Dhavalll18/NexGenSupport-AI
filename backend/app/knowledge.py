@@ -1,5 +1,6 @@
 """Persistent document storage and retrieval, with optional Gemini and pgvector."""
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -8,6 +9,8 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 STOP = set("a an the to is are of in for and or what how do does can on with me my it this that tell about please".split())
 MAX_TEXT = 400_000
@@ -59,7 +62,7 @@ def split_text(text):
 class GeminiProvider:
     def __init__(self):
         self.key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
-        self.model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+        self.model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
         self.embedding_model = os.getenv("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001")
 
     @property
@@ -98,6 +101,7 @@ class KnowledgeStore:
         if self.postgres:
             import psycopg
             conn = psycopg.connect(self.url, connect_timeout=10)
+            conn.execute("SET search_path TO public, extensions")
         else:
             conn = sqlite3.connect(self.path, timeout=10)
             conn.execute("PRAGMA foreign_keys = ON")
