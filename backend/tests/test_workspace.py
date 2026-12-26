@@ -1,0 +1,66 @@
+import tempfile
+import os
+import unittest
+from pathlib import Path
+from fastapi.testclient import TestClient
+from app.main import create_app
+from app.knowledge import KnowledgeStore
+
+class WorkspaceTest(unittest.TestCase):
+    def test_workflow(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp)/"test.db")
+            store=KnowledgeStore(sqlite_path=path)
+            app=create_app(store=store,password="test-password-123",secret="s"*48)
+            with TestClient(app) as c:
+                self.assertEqual(c.get("/api/v1/documents").status_code,401)
+                login=c.post("/api/v1/login/access-token",data={"username":"admin","password":"test-password-123"})
+                self.assertEqual(login.status_code,200,login.text)
+                h={"Authorization":"Bearer "+login.json()["access_token"]}
+                self.assertEqual(c.post("/api/v1/documents/upload",headers=h,files={"file":("bad.txt",b"")}).status_code,413)
+                r=c.post("/api/v1/documents/upload",headers=h,files={"file":("policy.txt",b"Refunds are available within 14 days of purchase.")})
+                self.assertEqual(r.status_code,200,r.text)
+                d=r.json()["id"]
+                result=c.post("/api/v1/qa/chat",headers=h,json={"message":"What is the refund policy?"})
+                # use an exact term that occurs in the document
+                result=c.post("/api/v1/qa/chat",headers=h,json={"message":"How many days are refunds available?"})
+                self.assertEqual(result.status_code,200,result.text)
+                self.assertIn("14 days",result.json()["data"])
+                self.assertEqual(result.json()["citations"][0]["source"],"policy.txt")
+                self.assertEqual(len(KnowledgeStore(sqlite_path=path).documents()),1)
+                hist=c.get("/api/v1/qa/history",headers=h).json()["history"]
+                self.assertEqual(hist[-1]["citations"][0]["source"],"policy.txt")
+                self.assertEqual(c.delete("/api/v1/documents/"+d,headers=h).status_code,200)
+                self.assertEqual(c.post("/api/v1/qa/chat",headers=h,json={"message":"refunds"}).json()["mode"],"no_match")
+                self.assertEqual(c.get("/api/v1/documents",headers=h).json()["data"],[])
+
+class FakeGemini:
+    available = True
+    embedding_model = "test-vector"
+    def embed(self,chunks,query=False):
+        return [[1.0,0.0,0.0] for _ in chunks]
+    def answer(self,question,sources):
+        return "Refunds are available within 14 days. [1]"
+
+@unittest.skipUnless(os.getenv("TEST_DATABASE_URL"),"Requires a disposable pgvector database")
+class PgVectorTest(unittest.TestCase):
+    def test_persistent_semantic_pipeline(self):
+        store=KnowledgeStore(database_url=os.environ["TEST_DATABASE_URL"])
+        app=create_app(store=store,provider=FakeGemini(),password="test-password-123",secret="s"*48)
+        with TestClient(app) as c:
+            token=c.post("/api/v1/login/access-token",data={"username":"admin","password":"test-password-123"}).json()["access_token"]
+            h={"Authorization":"Bearer "+token}
+            upload=c.post("/api/v1/documents/upload",headers=h,files={"file":("policy.txt",b"Refunds are available within 14 days.")})
+            self.assertEqual(upload.status_code,200,upload.text)
+            doc=upload.json()
+            try:
+                self.assertTrue(doc["embedded"])
+                reply=c.post("/api/v1/qa/chat",headers=h,json={"message":"Return policy?"}).json()
+                self.assertEqual(reply["mode"],"gemini")
+                self.assertEqual(reply["retrieval"],"semantic")
+                self.assertTrue(reply["citations"])
+            finally:
+                c.delete("/api/v1/documents/"+doc["id"],headers=h)
+                c.delete("/api/v1/qa/history",headers=h)
+
+if __name__=="__main__": unittest.main()

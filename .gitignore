@@ -1,6 +1,4 @@
 *.ipynb
-*frontend
-frontend/*
 db_docker
 *.tfvars*
 *terraform.tfstate*
@@ -9,7 +7,6 @@ custom_tree_and_files_corrected.txt
 chapter-journal
 docs/chapter-journal
 
-*.json
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
@@ -178,3 +175,9 @@ cython_debug/
 # PDM
 .pdm.toml
 #pdm.lock (uncomment the next line to ignore)
+# Frontend and runtime local data
+node_modules/
+.next/
+data/
+.env*
+!.env.example

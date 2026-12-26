@@ -1,0 +1,27 @@
+'use client';
+import {useState} from 'react';
+
+export default function Home(){
+ const [token,setToken]=useState(''),[email,setEmail]=useState('admin'),[password,setPassword]=useState(''),[docs,setDocs]=useState([]),[history,setHistory]=useState([]),[file,setFile]=useState(null),[query,setQuery]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ const call=async(path,opts={},auth=token)=>{
+   const response=await fetch('/api/v1'+path,{...opts,headers:{...(opts.headers||{}),...(auth?{Authorization:'Bearer '+auth}:{})}});
+   const body=await response.json().catch(()=>({}));
+   if(!response.ok)throw Error(typeof body.detail==='string'?body.detail:'Request failed ('+response.status+')');
+   return body;
+ };
+ const refresh=async(auth=token)=>{const [d,h]=await Promise.all([call('/documents',{},auth),call('/qa/history',{},auth)]);setDocs(d.data);setHistory(h.history.map(x=>({question:x.question,data:x.answer,mode:x.mode,retrieval:x.retrieval,citations:x.citations})));};
+ const run=async(fn)=>{setBusy(true);setError('');setNotice('');try{await fn()}catch(e){setError(e.message)}finally{setBusy(false)}};
+ const login=e=>{e.preventDefault();run(async()=>{const data=new URLSearchParams({username:email,password});const r=await call('/login/access-token',{method:'POST',body:data},'');await refresh(r.access_token);setToken(r.access_token);setPassword('')})};
+ const upload=()=>run(async()=>{const data=new FormData();data.append('file',file);const r=await call('/documents/upload',{method:'POST',body:data});setNotice(r.warning||'Document processed: '+r.chunk_count+' chunks.');setFile(null);await refresh()});
+ const ask=e=>{e.preventDefault();const q=query.trim();if(!q)return;run(async()=>{const r=await call('/qa/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:q})});setHistory(h=>[...h,{question:q,...r}]);setQuery('')})};
+ return <main className="max-w-7xl mx-auto p-5 sm:p-8">
+ <header className="flex justify-between items-center mb-8"><div><h1 className="text-3xl font-bold">NexGenSupport <span className="text-teal-300">AI</span></h1><small>Document-grounded support workspace</small></div>{token&&<button className="secondary" onClick={()=>{setToken('');setDocs([]);setHistory([])}}>Sign out</button>}</header>
+ {error&&<div role="alert" className="bg-red-950 border border-red-800 p-3 rounded mb-4">{error}</div>}
+ {notice&&<div role="status" className="bg-teal-950 p-3 rounded mb-4">{notice}</div>}
+ {!token?<form onSubmit={login} className="card max-w-md mx-auto space-y-4"><h2 className="text-xl font-semibold">Workspace sign in</h2><label className="block">Account<input value={email} onChange={e=>setEmail(e.target.value)} required/></label><label className="block">Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required/></label><button disabled={busy} className="w-full">{busy?'Signing in…':'Sign in'}</button></form>:
+ <div className="grid lg:grid-cols-[340px_1fr] gap-5"><aside className="card space-y-4"><h2 className="text-xl font-semibold">Knowledge base</h2><p className="text-sm text-slate-400">PDF, DOCX, TXT or Markdown · max 10 MB. If Gemini is enabled, relevant document text is processed by Google.</p><input type="file" accept=".pdf,.docx,.txt,.md" onChange={e=>setFile(e.target.files?.[0]||null)}/><button disabled={busy||!file} onClick={upload} className="w-full">Upload document</button>{docs.length===0&&<small>No documents uploaded.</small>}{docs.map(d=><div key={d.id} className="border-t border-slate-700 py-3"><p className="break-all font-medium">{d.name}</p><small>{d.chunk_count} chunks · {Math.ceil(d.size/1024)} KB</small><button disabled={busy} className="danger mt-2 text-sm" onClick={()=>run(async()=>{if(!window.confirm('Delete this document?'))return;await call('/documents/'+d.id,{method:'DELETE'});await refresh()})}>Delete</button></div>)}</aside>
+ <section className="card flex flex-col min-h-[630px]"><div className="flex justify-between items-center mb-5"><h2 className="text-xl font-semibold">Ask your documents</h2><button className="secondary text-sm" disabled={busy} onClick={()=>run(async()=>{await call('/qa/history',{method:'DELETE'});setHistory([])})}>Clear history</button></div>
+ <div className="space-y-5 flex-1" aria-live="polite">{history.length===0&&<p className="text-slate-400">Upload a document, then ask a question about it. Answers show retrieved sources.</p>}{history.map((h,i)=><article key={i} className="space-y-3"><div className="p-3 rounded bg-slate-800"><small>You</small><p>{h.question}</p></div><div className="p-4 rounded bg-[#0d1625] border border-slate-700"><small>{h.mode==='gemini'?'Gemini':h.mode==='extractive'?'Extractive evidence':'No matching evidence'}{h.retrieval?' · '+h.retrieval:''}</small><p className="whitespace-pre-wrap mt-2">{h.data}</p>{h.citations?.length>0&&<details className="mt-3"><summary className="text-teal-300 cursor-pointer">Sources ({h.citations.length})</summary>{h.citations.map((c,j)=><div key={j} className="text-sm mt-3"><strong>[{j+1}] {c.source} · chunk {c.chunk}</strong><p className="text-slate-400">{c.snippet}</p></div>)}</details>}</div></article>)}</div>
+ <form onSubmit={ask} className="mt-5 flex gap-2"><input value={query} maxLength={2000} onChange={e=>setQuery(e.target.value)} placeholder="Ask a question…" aria-label="Question" required/><button disabled={busy||!query.trim()}> {busy?'Working…':'Send'}</button></form></section></div>}
+ </main>;
+}

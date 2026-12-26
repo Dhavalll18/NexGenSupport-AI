@@ -1,24 +1,27 @@
 services:
-  # Backend Service (FastAPI)
   - type: web
     name: nexgensupport-ai-backend
-    env: python
+    runtime: python
     rootDir: backend
-    buildCommand: "pip install poetry && poetry config virtualenvs.create false && poetry install --only main"
-    startCommand: "uvicorn app.main:app --host 0.0.0.0 --port $PORT"
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     envVars:
-      - key: PYTHON_VERSION
-        value: 3.11.9
-      - key: PORT
-        value: 10000
-
-  # Frontend Service (Next.js)
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        sync: false
   - type: web
     name: nexgensupport-ai-frontend
-    env: node
+    runtime: node
     rootDir: frontend
-    buildCommand: "npm install && npm run build"
-    startCommand: "npm run start"
+    buildCommand: npm install && npm run build
+    startCommand: npm run start
     envVars:
-      - key: NODE_VERSION
-        value: 20.11.0
+      - key: BACKEND_URL
+        sync: false

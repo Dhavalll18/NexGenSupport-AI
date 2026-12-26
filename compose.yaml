@@ -1,0 +1,36 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: nexgensupport
+      POSTGRES_USER: nexgen
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set database password}
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U nexgen -d nexgensupport"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - kbdata:/var/lib/postgresql/data
+  backend:
+    build: ./backend
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set admin password}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT secret}
+      DATABASE_URL: postgresql://nexgen:${POSTGRES_PASSWORD}@db:5432/nexgensupport
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-gemini-embedding-001}
+    ports:
+      - "127.0.0.1:8000:8000"
+  frontend:
+    build: ./frontend
+    depends_on: [backend]
+    ports:
+      - "127.0.0.1:3000:3000"
+volumes:
+  kbdata:

@@ -1,68 +1,93 @@
-# NexGenSupport AI | Document-Based Support Assistant
+# NexGenSupport AI
 
-A Python/FastAPI prototype for turning uploaded knowledge-base documents into grounded customer-support answers. The project explores document ingestion, retrieval-augmented generation (RAG), LLM APIs and source citations.
+Document-grounded customer support workspace built with Next.js, Tailwind CSS, FastAPI, LangChain, Gemini and PostgreSQL/pgvector.
 
-## Capabilities
+## What works
 
-- Upload and parse PDF, DOCX, TXT and Markdown documents.
-- Split text into chunks and retain source metadata.
-- Optional Gemini or OpenAI LLM integration for context-based answers.
-- Local structured text extraction when an LLM is unavailable.
-- Source snippets, chat history and knowledge-base management.
-- PostgreSQL/pgvector integration for embedding storage.
+- Administrator sign-in with a signed, expiring bearer token. No built-in password or anonymous admin.
+- Upload PDF, DOCX, TXT and Markdown; limit 10 MB and up to 150 PDF pages. Text is split into overlapping chunks and stored persistently.
+- PostgreSQL/pgvector mode generates Gemini embeddings and performs cosine-similarity retrieval in the database. The selected chunks are sent to Gemini for a grounded response and numbered source references.
+- Without PostgreSQL or unavailable embeddings, keyword retrieval works locally. Without Gemini, the API returns retrieved excerpts (not simulated AI).
+- Responsive Next.js dashboard with document list/delete, questions, sources, chat history, loading states and visible errors.
+- SQLite is a local development option. It does not perform semantic vector search.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    A[Documents] --> B[FastAPI upload]
-    B --> C[Parsing + chunking]
-    C --> D[In-memory knowledge base]
-    C --> E[Optional pgvector storage]
-    Q[Question] --> F[Context selection]
-    D --> F
-    F --> G[Gemini / OpenAI or local extraction]
-    G --> H[Answer + source snippets]
+  U[Next.js + Tailwind] --> A[FastAPI + JWT]
+  A --> P[PDF/DOCX/text parsing]
+  P --> C[LangChain chunking]
+  C --> D[PostgreSQL + pgvector]
+  C --> L[SQLite keyword mode]
+  Q[Question] --> A
+  A --> R[Semantic or keyword retrieval]
+  D --> R
+  L --> R
+  R --> G[Gemini or extracted evidence]
+  G --> U
 ```
 
-**Current scope:** backend source is tracked here. The chat route uses in-memory document chunks; pgvector storage is present, but the chat route is not a fully persistent vector-retrieval pipeline. A separate frontend is not tracked in this repository. This is a portfolio prototype, not a production multi-tenant service.
+## Start locally
 
-## Stack
-
-Python 3.11 · FastAPI · LangChain · PostgreSQL · pgvector · SQLModel · JWT · Gemini/OpenAI adapters
-
-## Local setup
-
-1. Clone the repository and install Python 3.11, Poetry and PostgreSQL with the pgvector extension.
-2. Create a local database and configure environment variables in `backend/.env`. Never commit real credentials or API keys.
-3. In the backend directory:
+Use Python 3.11 or 3.12 and Node 20+.
 
 ```bash
-poetry install --no-root --only main
-poetry run python -m app.init_db
-poetry run uvicorn app.main:app --reload --port 8000
+git clone https://github.com/Dhavalll18/NexGenSupport-AI.git
+cd NexGenSupport-AI/backend
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+export ADMIN_EMAIL=admin
+export ADMIN_PASSWORD='replace-with-your-own-long-password'
+export JWT_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+uvicorn app.main:app --reload --port 8000
 ```
 
-Environment settings: `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS`, `FIRST_SUPERUSER`, `FIRST_SUPERUSER_PASSWORD`, `SECRET_KEY_ACCESS_API`. Use strong, unique secrets. Optional LLM settings: `GEMINI_API_KEY` or `OPENAI_API_KEY`. The Gemini adapter requires a compatible `langchain-google-genai` package; model access depends on the configured provider.
+On Windows use PowerShell environment variables and activate `.venv\Scripts\Activate.ps1`. In a second terminal:
 
-API documentation: http://localhost:8000/api/v1/docs
+```bash
+cd NexGenSupport-AI/frontend
+npm install
+npm run dev
+```
 
-| Method | Endpoint |
-| --- | --- |
+Open http://localhost:3000 and log in with the credentials set above. API docs: http://localhost:8000/api/v1/docs.
+
+## Enable semantic RAG
+
+Create a PostgreSQL database with pgvector installed and an account authorized to create the extension (or have an administrator create it once). Before starting the backend, set:
+
+- `DATABASE_URL`: PostgreSQL connection string
+- `GEMINI_API_KEY`: your own Google AI Studio API key, never committed
+- `GEMINI_MODEL`: a generation model available to your account
+- `GEMINI_EMBEDDING_MODEL`: embedding model, defaults to `gemini-embedding-001`
+
+Upload documents **after** configuring embeddings. If embedding fails, uploads remain available for keyword retrieval and the API returns a warning. Re-upload once configuration is fixed. With Gemini configured, document chunks and questions may be sent to Google; use authorized non-confidential documents.
+
+A local Docker Compose configuration is provided for PostgreSQL/pgvector. Set values in a local .env from the example and run `docker compose up --build`. Use the frontend on port 3000.
+
+## API
+
+| Method | Route |
+|---|---|
 | POST | /api/v1/login/access-token |
 | POST | /api/v1/documents/upload |
 | GET | /api/v1/documents |
 | DELETE | /api/v1/documents/{id} |
 | POST | /api/v1/qa/chat |
-| GET | /api/v1/qa/history |
+| GET / DELETE | /api/v1/qa/history |
+| GET | /health |
 
-## Code map
+## Verification
 
-- `backend/app/api/routes/` — authentication, document management, chat.
-- `backend/app/ingestion/` — ingestion and embedding helpers.
-- `backend/app/core/` — configuration and token security.
-- `backend/app/models/` and `schemas/` — data and API models.
+```bash
+cd backend
+python -m unittest discover -s tests -v
+```
 
-## Roadmap
+The local integration test covers authentication, upload, retrieval, source citations, persistent history and deletion. The optional PostgreSQL test uses deterministic simulated embeddings and a response stub to exercise the real database query: run it against a disposable pgvector database using `TEST_DATABASE_URL`. Live Gemini requires your credentials and is not tested by the automated test.
 
-Improve retrieval evaluation and persistent document isolation, add automated tests, and publish a tracked, reproducible frontend. Do not use real confidential documents in this prototype.
+## Scope
+
+Single-administrator learning/portfolio project, not multi-tenant or production-hardened. Before public deployment add TLS, rate limiting at the gateway, role-based access, retention controls and backups. Scanned image-only PDFs require OCR before upload. No claim of live cloud deployment is made.

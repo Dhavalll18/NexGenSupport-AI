@@ -1,0 +1,9 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+:root { color-scheme: dark; } body { margin:0; background:#0b1120; color:#e2e8f0; font-family:Arial,sans-serif; }
+input,textarea {background:#101827;border:1px solid #334155;border-radius:8px;padding:12px;width:100%;color:#f8fafc}
+button {border-radius:8px;padding:10px 16px;font-weight:600;background:#0f766e;color:white}
+button:disabled {opacity:.45;cursor:not-allowed} button.secondary {background:#26354a} button.danger {background:#61262c}
+.card {background:#111c2d;border:1px solid #29384d;border-radius:14px;padding:20px}
+small {color:#94a3b8} a {color:#5eead4}
