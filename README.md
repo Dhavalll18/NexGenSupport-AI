@@ -2,7 +2,7 @@
 
 Document-grounded customer support workspace built with Next.js, Tailwind CSS, FastAPI, LangChain, Gemini and PostgreSQL/pgvector.
 
-[Try public demo](https://nexgensupport-ai.vercel.app/) · [Interview walkthrough](INTERVIEW_GUIDE.md)
+[Try public demo](https://nexgensupport-ai.vercel.app/)
 
 Choose **Try public demo**. The public workspace uses five fictional policies and real deterministic keyword retrieval. It does not access the administrator database, permit uploads, store chat history or call Gemini. The authenticated workspace has full Gemini and hybrid RAG capabilities.
 
