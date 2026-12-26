@@ -67,6 +67,12 @@ Upload documents **after** configuring embeddings. If embedding fails, uploads r
 
 A local Docker Compose configuration is provided for PostgreSQL/pgvector. Set values in a local .env from the example and run `docker compose up --build`. Use the frontend on port 3000.
 
+## Cloud deployment
+
+The reference deployment uses a Render web service (root `backend`) and Supabase PostgreSQL with pgvector. Set `DATABASE_URL`, `ADMIN_EMAIL`, a unique `ADMIN_PASSWORD` of at least 12 characters, `JWT_SECRET` of at least 32 characters, and `GEMINI_API_KEY` in Render's environment. Never commit secret values. Use the start command `uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
+
+The Vercel project uses Next.js with root `frontend` and a server-side `BACKEND_URL` pointing to the Render service. The backend health endpoint is [here](https://nexgensupport-ai-backend.onrender.com/health). The frontend deployment is configured at [nexgensupport-ai.vercel.app](https://nexgensupport-ai.vercel.app/). Free hosting may have cold starts. Verify login, upload and grounded answers before demonstrating the application.
+
 ## API
 
 | Method | Route |
@@ -90,4 +96,4 @@ The local integration test covers authentication, upload, retrieval, source cita
 
 ## Scope
 
-Single-administrator learning/portfolio project, not multi-tenant or production-hardened. Before public deployment add TLS, rate limiting at the gateway, role-based access, retention controls and backups. Scanned image-only PDFs require OCR before upload. No claim of live cloud deployment is made.
+Single-administrator learning/portfolio project, not multi-tenant or production-hardened. Before public deployment add TLS, rate limiting at the gateway, role-based access, retention controls and backups. Scanned image-only PDFs require OCR before upload. Cloud deployment configuration is documented above; real Gemini behavior depends on API availability and quota.
