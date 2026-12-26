@@ -6,7 +6,7 @@ from sqlmodel import select, Session
 from datetime import datetime
 from dotenv import load_dotenv
 
-from app.api.deps import SessionDep, get_current_user
+from app.api.deps import SessionDep, get_current_active_superuser
 from app.core.config import settings, logger
 from app.models.user_model import User
 from app.models.document_model import DocumentRecord, DocumentOut, DocumentListOut
@@ -33,6 +33,7 @@ except ImportError:
 
 router = APIRouter()
 
+MAX_FILE_SIZE = 10 * 1024 * 1024
 ALLOWED_EXTENSIONS = {".pdf", ".docx", ".txt", ".md"}
 
 # In-memory stores for seamless offline / demo operation
@@ -74,7 +75,7 @@ def get_embeddings_instance():
 async def upload_document(
     file: UploadFile = File(...),
     session: SessionDep = None,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_active_superuser),
 ):
     global next_doc_id, IN_MEMORY_CHUNKS
     filename = file.filename or "file.txt"
@@ -86,7 +87,11 @@ async def upload_document(
             detail=f"Unsupported file type '{extension}'. Allowed: PDF, DOCX, TXT, MD"
         )
 
-    content = await file.read()
+    content = await file.read(MAX_FILE_SIZE + 1)
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(content) > MAX_FILE_SIZE:
+        raise HTTPException(status_code=413, detail="File exceeds 10 MB limit.")
     file_size = len(content)
 
     with tempfile.NamedTemporaryFile(delete=False, suffix=extension) as temp_file:
@@ -123,7 +128,7 @@ async def upload_document(
                 pre_delete_collection=False
             )
         except Exception as embed_err:
-            logger.warning(f"PostgreSQL/Vector database store skipped: {embed_err}")
+            logger.warning("PostgreSQL/Vector database store skipped")
 
         doc_record = DocumentRecord(
             id=next_doc_id,
@@ -157,7 +162,7 @@ async def upload_document(
         logger.error(f"Failed to process uploaded file {filename}: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to process file: {str(e)}"
+            detail="Failed to process uploaded file."
         )
     finally:
         if os.path.exists(temp_path):
@@ -167,7 +172,7 @@ async def upload_document(
 @router.get("", response_model=DocumentListOut)
 async def list_documents(
     session: SessionDep = None,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_active_superuser),
 ):
     if session:
         try:
@@ -185,7 +190,7 @@ async def list_documents(
 async def delete_document(
     document_id: int,
     session: SessionDep = None,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_active_superuser),
 ):
     global IN_MEMORY_DOCUMENTS, IN_MEMORY_CHUNKS
     deleted_doc = None
@@ -205,7 +210,7 @@ async def delete_document(
             deleted_doc = d.filename
 
     if deleted_doc:
-        IN_MEMORY_CHUNKS = [c for c in IN_MEMORY_CHUNKS if c.metadata.get("source") != deleted_doc]
+        IN_MEMORY_CHUNKS[:] = [c for c in IN_MEMORY_CHUNKS if c.metadata.get("source") != deleted_doc]
         IN_MEMORY_FULL_TEXT.pop(deleted_doc, None)
 
     IN_MEMORY_DOCUMENTS = [d for d in IN_MEMORY_DOCUMENTS if d.id != document_id]
